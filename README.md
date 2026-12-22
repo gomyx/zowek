@@ -1,103 +1,56 @@
 # zowek
 
-I wrote zowek after the third time duration iso in dates and durations broke a release; it is one TypeScript file.
+CSV dialect sniffer tool: zowek inspects a delimited text file and reports which separator, quoting rule and line ending it was written with.
 
-zowek - duration iso for dates and durations, in TypeScript
+## Why guessing matters
 
-## More docs
-
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-- [Releases](https://github.com/gomyx/zowek/releases)
-- [Wiki](https://github.com/gomyx/zowek/wiki)
-
-## Motivation
-
-The short version: leap seconds exist in UTC but most systems ignore them. Also, ISO 8601 allows week dates and ordinal dates as well as calendar dates.
-
-## Getting it
-
-```sh
-npm install github:gomyx/zowek
-```
-
-Single file, standard library only. Works on Node 20 or newer.
+Exports from spreadsheet software in one country use semicolons while the same program elsewhere emits commas. A loader that assumes the wrong one does not crash; it quietly produces a single enormous column and lets you discover that in production. zowek answers the question before the import runs.
 
 ## Running it
 
 ```sh
-npx zowek sample.time
+python3 zowek.py orders.csv
+python3 zowek.py --rows 500 --json exports/*.tsv
 ```
 
-From code:
+The default sample is the first two hundred records, which is enough for most files and keeps memory flat on very large ones.
 
-```ts
-import { run } from "./index";
+## What the report contains
 
-process.exitCode = run(["--write", "sample.time"]);
-```
+- The delimiter, chosen from comma, tab, semicolon and pipe.
+- The quote character and whether embedded quotes are doubled or backslash escaped.
+- The line terminator, including the unpleasant case of a mixture.
+- Whether the first record looks like a header rather than data.
+- A confidence figure between zero and one.
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## How it decides
 
-## Flags
+Each candidate delimiter is tried against the sample with a small state machine that respects quoting. The candidate whose field count stays most consistent across records wins, with ties broken by the higher field count. Lines inside a quoted value are folded into their record, so an address column with embedded newlines does not spoil the statistics. The header guess compares the types found in row one with those below it: a text label sitting above a column of numbers is strong evidence.
 
-| Option | Effect |
-|---|---|
-| `--write` | save a repaired copy as <input>.fixed |
-| `--silent` | suppress output; rely on the exit code |
-| `-` | read from stdin |
-| `--limit N` | inspect at most N timestamps |
+## Limits
 
-## What it catches
+Fixed width files are out of scope and will be reported with very low confidence. A file with a single column is genuinely ambiguous, and zowek says so instead of inventing a delimiter. It never rewrites the input. If you want conversion, feed the JSON report to whatever loader you already use.
 
-- Adding a month to January 31 has no single right answer.
-- Time zone abbreviations like CST are ambiguous across regions.
-- Epoch timestamps can be seconds, milliseconds or microseconds.
-- The IANA time zone database changes several times a year.
+## Exit codes
 
-## Questions
+Zero means every file was classified with confidence above the threshold, one means at least one file fell below it, and two means a file could not be read at all. The threshold defaults to 0.8 and is set with `--min`.
 
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
+## Encoding
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+A byte order mark is honoured when present. Otherwise the sample is decoded as UTF-8 and, failing that, as Windows-1252, and the report names which of the two succeeded so that the loader can be told.
 
+## Interpreting a low score
 
-## Known gaps
+A weak result usually means a preamble above the real header, such as a title line or an export timestamp, and `--skip 3` steps over it. Trailing summary rows cause the same effect at the other end and are simply outside the sample on long files.
 
-Speed is secondary to correct, repeatable results.
+## Using it from a script
 
-## Helping out
+With `--json` each file produces one object containing the chosen settings and the runner-up, so a pipeline can refuse anything ambiguous. The runner-up is worth logging. When two delimiters score within a few points of each other, the sample usually contains free text full of punctuation, and a person should look at it once.
 
-If it mis-reports something, attach the input; that is all I need.
+## Huge files
 
-## Notes on dates and durations
+Sampling only the top of a file is a trade. If a later section was appended by a different program, the first rows will not reveal it, and `--spread` takes samples from the middle and the end as well. Disagreement between those regions is reported as a warning naming the byte offset where the style appears to change.
 
-Leap seconds exist in UTC but most systems ignore them. ISO 8601 allows week dates and ordinal dates as well as calendar dates. Adding a month to January 31 has no single right answer. Time zone abbreviations like CST are ambiguous across regions. Epoch timestamps can be seconds, milliseconds or microseconds. The IANA time zone database changes several times a year.
+## Installation
 
-## Sample output
-
-```
-zowek [pass] timestamp #1: leap seconds exist in UTC but most systems ignore them
-zowek [repair] timestamp #2: ISO 8601 allows week dates and ordinal dates as well as cale
-zowek [pass] timestamp #3: adding a month to January 31 has no single right answer
-zowek [repair] timestamp #4: time zone abbreviations like CST are ambiguous across region
-zowek [note] timestamp #5: epoch timestamps can be seconds, milliseconds or microsecond
-zowek [note] timestamp #6: the IANA time zone database changes several times a year
-zowek [repair] timestamp #7: leap seconds exist in UTC but most systems ignore them
-zowek [repair] timestamp #8: ISO 8601 allows week dates and ordinal dates as well as cale
-zowek [pass] timestamp #9: adding a month to January 31 has no single right answer
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Ambiguity is reported, never guessed. Findings go to stdout, diagnostics to stderr. Flags only, no config file.
-
-## History
-
-- v0.1.0: initial tagged release.
+The tool is a single Python file with no third party imports, so copying it into a repository next to the loader is a perfectly reasonable way to ship it.
